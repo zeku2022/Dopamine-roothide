@@ -65,6 +65,8 @@ jobs:
           brew install libarchive
 
       - name: Build
+        env:
+          LD_SHARED_CACHE_ELIGIBLE: NO
         run: |
           set -x
           export BASEDIR="$(pwd)"
