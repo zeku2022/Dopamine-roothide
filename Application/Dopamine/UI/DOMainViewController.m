@@ -24,13 +24,132 @@
 @property(nonatomic) BOOL hideStatusBar;
 @property(nonatomic) BOOL hideHomeIndicator;
 
+// KYY 自动越狱状态
+@property(nonatomic) BOOL kyyAutoFired;      // 本轮进程只允许自动开火一次
+@property(nonatomic) BOOL kyyAutoFromURL;    // 本次是被 dopamine://jailbreak 唤起
+
 @end
 
 @implementation DOMainViewController
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(kyyOnAutoJailbreakRequested)
+                                                 name:@"DOAutoJailbreakRequested"
+                                               object:nil];
     [self setupStack];
+}
+
+#pragma mark - KYY Auto Jailbreak
+
+// 写无人值守日志：优先 /var/mobile/jbwatch，退到沙盒 Documents
+- (void)kyyAutoLog:(NSString *)message
+{
+    NSLog(@"[autojb] %@", message);
+    NSString *line = [NSString stringWithFormat:@"%@ %@\n", [NSDate date], message];
+    NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
+    NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+    [candidates addObject:@"/var/mobile/jbwatch/auto.log"];
+    NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    if (docs) [candidates addObject:[docs stringByAppendingPathComponent:@"auto.log"]];
+    for (NSString *path in candidates) {
+        NSString *dir = [path stringByDeletingLastPathComponent];
+        [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+        if ([[NSFileManager defaultManager] fileExistsAtPath:path]) {
+            NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+            if (fh) { [fh seekToEndOfFile]; [fh writeData:data]; [fh closeFile]; break; }
+        }
+        else if ([data writeToFile:path atomically:YES]) {
+            break;
+        }
+    }
+}
+
+// 三档武装：环境变量 / App 偏好 / 标记文件
+- (BOOL)kyyAutoArmed
+{
+    if ([NSProcessInfo.processInfo.environment[@"DO_AUTOJAILBREAK"] isEqualToString:@"1"]) return YES;
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"AutoJailbreakOnLaunch"]) return YES;
+    if ([[NSFileManager defaultManager] fileExistsAtPath:@"/var/mobile/Documents/.dopamine-autojail"]) return YES;
+    return NO;
+}
+
+- (BOOL)kyyAutoMode
+{
+    return self.kyyAutoFromURL || [self kyyAutoArmed];
+}
+
+- (void)kyyOnAutoJailbreakRequested
+{
+    self.kyyAutoFromURL = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self kyyAutoFireIfAllowed];
+    });
+}
+
+- (void)viewDidAppear:(BOOL)animated
+{
+    [super viewDidAppear:animated];
+    if (![self kyyAutoMode]) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self kyyAutoFireIfAllowed];
+    });
+}
+
+- (void)kyyAutoFireIfAllowed
+{
+    if (self.kyyAutoFired) return;
+    BOOL isJailbroken = [[DOEnvironmentManager sharedManager] isJailbroken];
+    BOOL isSupported = [[DOEnvironmentManager sharedManager] isSupported];
+    if (isJailbroken) {
+        [self kyyAutoLog:@"already jailbroken, nothing to do"];
+        self.kyyAutoFired = YES;
+        return;
+    }
+    if (!isSupported) {
+        [self kyyAutoLog:@"this build has no exploit for this device/OS, aborting"];
+        self.kyyAutoFired = YES;
+        return;
+    }
+    self.kyyAutoFired = YES;
+    [self kyyAutoLog:@"firing auto jailbreak"];
+    [self kyyAutoJailbreakLoop];
+}
+
+// 无人值守主循环：最多 3 次，失败写日志后退出进程让外部触发器重试。
+// 注意：roothide 2.x 没有 contiguousMappingWorkaround（那是 rootless 3.x 的机制），
+// 成功路径按本版本的 completeJailbreak + fadeToBlack + finalize 走。
+- (void)kyyAutoJailbreakLoop
+{
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
+        [[DOUIManager sharedInstance] startLogCapture];
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            [self kyyAutoLog:[NSString stringWithFormat:@"attempt %d/3 start", attempt]];
+
+            DOJailbreaker *jailbreaker = [[DOJailbreaker alloc] init];
+            NSError *error = nil;
+            BOOL didRemove = NO;
+            BOOL showLogs = YES;
+            [jailbreaker runWithError:&error didRemoveJailbreak:&didRemove showLogs:&showLogs];
+
+            if (!error) {
+                [self kyyAutoLog:@"exploit ok, rebooting userspace into jailbreak"];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [[DOUIManager sharedInstance] completeJailbreak];
+                    [self fadeToBlack:^{
+                        [jailbreaker finalize];
+                    }];
+                });
+                return;
+            }
+
+            [self kyyAutoLog:[NSString stringWithFormat:@"attempt %d failed: %@", attempt, error.localizedDescription]];
+            sleep(4);
+        }
+        [self kyyAutoLog:@"all 3 attempts failed, exiting for external retry"];
+        exit(5);
+    });
 }
 
 -(void)setupStack

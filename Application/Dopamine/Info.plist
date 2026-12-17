@@ -21,5 +21,19 @@
 	</dict>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<!-- KYY: 无人值守自动越狱的 URL 入口，dopamine://jailbreak -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.opa334.Dopamine.autojailbreak</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>dopamine</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

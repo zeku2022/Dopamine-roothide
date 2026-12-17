@@ -19,6 +19,31 @@
     window.rootViewController = [[DONavigationController alloc] init];
     [window makeKeyAndVisible];
     self.window = window;
+
+    // KYY: 冷启动就是被 dopamine://jailbreak 拉起来的
+    [self kyy_handleURLContexts:connectionOptions.URLContexts];
+}
+
+// KYY: 自动越狱 URL 分发。只认 scheme=dopamine 且 host/path 含 jailbreak。
+- (BOOL)kyy_handleURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts
+{
+    BOOL handled = NO;
+    for (UIOpenURLContext *ctx in URLContexts) {
+        NSURL *url = ctx.URL;
+        if (![url.scheme.lowercaseString isEqualToString:@"dopamine"]) continue;
+        NSString *host = url.host.lowercaseString ?: @"";
+        NSString *path = url.path.lowercaseString ?: @"";
+        if ([host isEqualToString:@"jailbreak"] || [path containsString:@"jailbreak"]) {
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"DOAutoJailbreakRequested" object:nil];
+            handled = YES;
+        }
+    }
+    return handled;
+}
+
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts {
+    // KYY: 热启动（App 已在后台）时由外部触发器拉起的路径
+    [self kyy_handleURLContexts:URLContexts];
 }
 
 + (void)relaunch
