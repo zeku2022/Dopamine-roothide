@@ -122,8 +122,10 @@
 // 成功路径按本版本的 completeJailbreak + fadeToBlack + finalize 走。
 - (void)kyyAutoJailbreakLoop
 {
+    // startLogCapture 会碰 UI 的 logView（stock 也是在主线程先进这里再切后台队列），
+    // 必须留在主线程调用，不能搬进下面的 dispatch_async。
+    [[DOUIManager sharedInstance] startLogCapture];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
-        [[DOUIManager sharedInstance] startLogCapture];
         for (int attempt = 1; attempt <= 3; attempt++) {
             [self kyyAutoLog:[NSString stringWithFormat:@"attempt %d/3 start", attempt]];
 
