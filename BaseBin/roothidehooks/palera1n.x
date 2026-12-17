@@ -73,7 +73,10 @@ bool __thread gFakePass = true;
 %hookf(Boolean, CFEqual, CFTypeRef cf1, CFTypeRef cf2)
 {
 	if(cf1==kSecAttrAccessibleWhenUnlockedThisDeviceOnly || cf2==kSecAttrAccessibleWhenUnlockedThisDeviceOnly) {
-		if(%orig(cf1, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly) || %orig(cf2, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly)) {
+        // KYY-CI: 新版 Logos 不接受 || 里的 %orig(带参)，先取到局部变量
+        Boolean patched1 = %orig(cf1, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly);
+        Boolean patched2 = %orig(cf2, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly);
+		if(patched1 || patched2) {
             NSLog(@"hijacking %@ : %@", cf1, cf2);
 			return YES; //akpu->aku
 		}
