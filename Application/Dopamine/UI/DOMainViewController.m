@@ -15,6 +15,7 @@
 #import "DOLogCrashViewController.h"
 #import <pthread.h>
 #import <libjailbreak/libjailbreak.h>
+#import <unistd.h>
 
 @interface DOMainViewController ()
 
@@ -43,7 +44,8 @@
 
 #pragma mark - KYY Auto Jailbreak
 
-// 写无人值守日志：优先 /var/mobile/jbwatch，退到沙盒 Documents
+// 写无人值守日志：优先 /var/mobile/jbwatch，退到 App 自己的 Documents / tmp。
+// 2026-12-17 真机：NSLog 能出来、文件两头都没落盘 -> 非原子写 + NSError 诊断。
 - (void)kyyAutoLog:(NSString *)message
 {
     NSLog(@"[autojb] %@", message);
@@ -53,16 +55,27 @@
     [candidates addObject:@"/var/mobile/jbwatch/auto.log"];
     NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
     if (docs) [candidates addObject:[docs stringByAppendingPathComponent:@"auto.log"]];
+    NSString *tmp = NSTemporaryDirectory();
+    if (tmp) [candidates addObject:[tmp stringByAppendingPathComponent:@"auto.log"]];
     for (NSString *path in candidates) {
         NSString *dir = [path stringByDeletingLastPathComponent];
-        [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+        NSError *derr = nil;
+        [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:&derr];
         if ([[NSFileManager defaultManager] fileExistsAtPath:path]) {
             NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
-            if (fh) { [fh seekToEndOfFile]; [fh writeData:data]; [fh closeFile]; break; }
+            if (fh) {
+                [fh seekToEndOfFile];
+                [fh writeData:data];
+                [fh closeFile];
+                return;
+            }
+        } else {
+            NSError *werr = nil;
+            if ([data writeToFile:path options:0 error:&werr]) return;
+            NSLog(@"[autojb] write fail %@ err=%@", path, werr);
+            continue;
         }
-        else if ([data writeToFile:path atomically:YES]) {
-            break;
-        }
+        NSLog(@"[autojb] append fail %@ direrr=%@ uid=%d home=%@", path, derr, getuid(), NSHomeDirectory());
     }
 }
 
